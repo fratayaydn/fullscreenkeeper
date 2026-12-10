@@ -1324,12 +1324,12 @@ static BOOL selfPath(char *path, uint32_t size) {
 
 // Trust is cached per process. Ask a fresh copy, then let launchd restart us if permission changed.
 static void checkPermission(void) {
+    if (!gExecutable[0]) return;
+    NSString *executable = @(gExecutable);  // follows the bundle when it is moved; the launch path does not
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         @autoreleasepool {
-            char path[PATH_MAX];
-            if (!selfPath(path, sizeof(path))) return;
             NSTask *task = [NSTask new];
-            task.executableURL = [NSURL fileURLWithPath:@(path)];
+            task.executableURL = [NSURL fileURLWithPath:executable];
             task.arguments = @[@"--check"];
             task.standardOutput = NSFileHandle.fileHandleWithNullDevice;
             task.standardError = NSFileHandle.fileHandleWithNullDevice;
