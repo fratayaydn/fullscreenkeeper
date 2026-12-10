@@ -132,6 +132,7 @@ static NSMutableDictionary<NSNumber *, NSString *> *gFnFBundleIDs;
 static id gFnFLaunchObserver, gFnFTerminationObserver;
 static pid_t gPreviousSpacePID;
 static dispatch_source_t gBundleWatch;
+static BOOL gBundleMoving;  // appMoved is waiting for the old path; ignore further bundle events
 static char gExecutable[PATH_MAX];
 static double now(void) { return NSProcessInfo.processInfo.systemUptime; }
 static void updateTerminationObserver(void);
@@ -1366,17 +1367,8 @@ static BundleMoveAction bundleMoveAction(BOOL oldPathRestored, NSString *current
 
 // An update restores the old path within moments. Otherwise keep watching a moved bundle, or remove
 // the login items if the bundle is gone or in the Trash. A successful exit is not restarted.
-static void appMoved(void) {
-    stopFnFTaps();
-    BOOL restored = NO;
-    for (int i = 0; i < 10; i++) {
-        sleep(1);
-        struct stat st;
-        if (stat(gExecutable, &st) == 0) {
-            restored = YES;
-            break;
-        }
-    }
+static void appMoveFinished(BOOL restored) {
+    gBundleMoving = NO;
     char path[PATH_MAX];
     struct stat st;
     NSString *bundlePath = fcntl((int)dispatch_source_get_handle(gBundleWatch), F_GETPATH, path) == 0 &&
@@ -1398,6 +1390,26 @@ static void appMoved(void) {
         unregisterLoginItem();  // launchd may stop us right here
         exit(0);
     }
+}
+
+// Wait for the old path off the main queue, so the restore observers keep running meanwhile.
+static void appMoved(void) {
+    if (gBundleMoving) return;
+    gBundleMoving = YES;
+    stopFnFTaps();
+    NSString *executable = @(gExecutable);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        BOOL restored = NO;
+        for (int i = 0; i < 10; i++) {
+            sleep(1);
+            struct stat st;
+            if (stat(executable.fileSystemRepresentation, &st) == 0) {
+                restored = YES;
+                break;
+            }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{ appMoveFinished(restored); });
+    });
 }
 
 // Watch the app bundle through the kernel's event queue: no polling, no wakeups until it moves.
